@@ -62,7 +62,8 @@ public final class VelocityRanksProxy {
                                 .map(Player::getUniqueId)
                                 .orElseGet(() -> db.findUuidByName(targetName));
                         if (uuid == null) {
-                            invocation.source().sendMessage(Component.text("Player has not joined the proxy yet: " + targetName, NamedTextColor.RED));
+                            db.setPendingNameRank(targetName, rankId);
+                            invocation.source().sendMessage(Component.text("Queued rank [" + rankId + "] for " + targetName + " upon next join.", NamedTextColor.AQUA));
                             return;
                         }
                         db.setRank(uuid, rankId);
@@ -83,6 +84,10 @@ public final class VelocityRanksProxy {
     public void onServerPostConnect(ServerPostConnectEvent event) {
         Player player = event.getPlayer();
         db.recordName(player.getUniqueId(), player.getUsername());
+        String pending = db.consumePendingNameRank(player.getUsername());
+        if (pending != null && !pending.isBlank()) {
+            db.setRank(player.getUniqueId(), pending);
+        }
         String stored = db.getRank(player.getUniqueId());
         if (stored == null || stored.isBlank()) return;
 
@@ -97,6 +102,20 @@ public final class VelocityRanksProxy {
         event.setResult(PluginMessageEvent.ForwardResult.handled());
 
         if (!(event.getSource() instanceof ServerConnection sourceServer)) {
+            return;
+        }
+
+        ProxyRankDatabase.RankNamePacket namePacket = ProxyRankDatabase.decodeNamePacket(event.getData());
+        if (namePacket != null) {
+            UUID resolved = server.getPlayer(namePacket.playerName())
+                    .map(Player::getUniqueId)
+                    .orElseGet(() -> db.findUuidByName(namePacket.playerName()));
+            if (resolved != null) {
+                db.setRank(resolved, namePacket.rankId());
+                broadcastRank(resolved, namePacket.rankId());
+            } else {
+                db.setPendingNameRank(namePacket.playerName(), namePacket.rankId());
+            }
             return;
         }
 
